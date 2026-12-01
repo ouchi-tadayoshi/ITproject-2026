@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI質問アプリ V2</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f5f7fa;
+      color: #1f2937;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: #1e293b;
+      color: #fff;
+      padding: 12px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    header h1 { margin: 0; font-size: 1.1rem; }
+    header nav a { color: #cbd5e1; text-decoration: none; margin-left: 16px; font-size: 0.9rem; }
+    header nav a:hover { color: #fff; }
+    .container {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+    }
+    .sidebar {
+      width: 280px;
+      background: #fff;
+      border-right: 1px solid #e2e8f0;
+      display: flex;
+      flex-direction: column;
+      padding: 12px;
+    }
+    #new-conversation-btn {
+      width: 100%;
+      padding: 10px 12px;
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-bottom: 12px;
+    }
+    #new-conversation-btn:hover { background: #1d4ed8; }
+    #conversation-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .conversation-item {
+      padding: 10px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      margin-bottom: 4px;
+      font-size: 0.9rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .conversation-item:hover { background: #f1f5f9; }
+    .conversation-item.active {
+      background: #dbeafe;
+      color: #1e40af;
+      font-weight: 600;
+    }
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .chat-header {
+      background: #fff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 12px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .chat-header h2 { margin: 0; font-size: 1rem; }
+    .chat-note { font-size: 0.8rem; color: #64748b; }
+    #turns-container {
+      flex: 1;
+      padding: 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .empty-state {
+      text-align: center;
+      color: #64748b;
+      margin-top: 40px;
+    }
+    .turn-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .msg {
+      max-width: 80%;
+      padding: 10px 14px;
+      border-radius: 10px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.95rem;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: #2563eb;
+      color: #fff;
+    }
+    .msg.model {
+      align-self: flex-start;
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      color: #1f2937;
+    }
+    #error-banner {
+      display: none;
+      background: #fee2e2;
+      color: #991b1b;
+      border-top: 1px solid #fecaca;
+      padding: 10px 20px;
+      font-size: 0.9rem;
+    }
+    #question-form {
+      background: #fff;
+      border-top: 1px solid #e2e8f0;
+      padding: 12px 20px;
+      display: flex;
+      gap: 10px;
+    }
+    #question-input {
+      flex: 1;
+      resize: none;
+      height: 60px;
+      padding: 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 0.95rem;
+    }
+    #submit-btn {
+      padding: 0 20px;
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #submit-btn:disabled {
+      background: #94a3b8;
+      cursor: not-allowed;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>AI質問アプリ V2（履歴・会話切り替え対応）</h1>
+    <nav>
+      <a href="/">TOP</a>
+      <a href="/todo">TODO</a>
+      <a href="/ai">AI V1</a>
+    </nav>
+  </header>
+
+  <div class="container">
+    <aside class="sidebar">
+      <button id="new-conversation-btn" type="button">＋ 新しい会話</button>
+      <ul id="conversation-list"></ul>
+    </aside>
+
+    <main class="main">
+      <div class="chat-header">
+        <h2 id="current-conversation-title">会話を選択または新規作成してください</h2>
+        <span class="chat-note">表示：直近20往復 ／ 文脈参照：直近5往復</span>
+      </div>
+
+      <div id="turns-container">
+        <div class="empty-state">左の「＋ 新しい会話」から対話を始められます。</div>
+      </div>
+
+      <div id="error-banner" role="alert"></div>
+
+      <form id="question-form">
+        <textarea
+          id="question-input"
+          placeholder="質問を入力してください（最大2,000文字）..."
+          maxlength="2000"
+        ></textarea>
+        <button id="submit-btn" type="submit">送信</button>
+      </form>
+    </main>
+  </div>
+
+  <script src="/ai/v2/ai.js" defer></script>
+</body>
+</html>
