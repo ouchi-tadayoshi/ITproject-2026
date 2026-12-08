@@ -7,6 +7,7 @@ import { pool } from './db';
 import { aiV2PageRouter } from './src/apps/ai/v2/aiV2PageRouter';
 import aiV2ApiRouter from './src/apps/ai/v2/aiV2ApiRouter';
 import chatRouter from './src/apps/chat/chatRouter';
+import { registerChatSocket } from './src/apps/chat/chatSocket';
 
 const app = express();
 const port: number = Number(process.env.PORT) || 3000;
@@ -19,14 +20,8 @@ const io = new Server(httpServer, {
   transports: ['websocket'],
 });
 
-// Socket.IO 接続ログ（工程Aの確認用）
-io.on('connection', (socket) => {
-  console.log(`[Socket.IO] 接続しました: id=${socket.id}`);
-
-  socket.on('disconnect', (reason) => {
-    console.log(`[Socket.IO] 切断しました: id=${socket.id}, reason=${reason}`);
-  });
-});
+// チャット用 Socket.IO イベントを登録（工程Aの仮ログから差し替え）
+registerChatSocket(io);
 
 app.get('/api/db-check', async (_req, res) => {
   try {
