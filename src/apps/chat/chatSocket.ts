@@ -13,7 +13,7 @@ const DEFAULT_ROOM_ID = 'default';
 const MAX_ROOM_MEMBERS = 5;
 const MAX_NAME_LENGTH = 20;
 const MAX_CONTENT_LENGTH = 500;
-const HEARTBEAT_INTERVAL_MS = 3_000; // 3秒ごとに人数同期＆生存更新
+const HEARTBEAT_INTERVAL_MS = 3_000; // 3秒ごとに人数＆新着メッセージ同期
 const SYNC_CHANNEL = 'chat_sync_channel';
 
 interface SendMessagePayload {
@@ -29,17 +29,33 @@ interface SyncEventPayload {
   max?: number;
 }
 
-/**
- * PostgreSQL の NOTIFY を使って全サーバーインスタンスへイベントを通知する
- */
-async function publishSyncEvent(payload: SyncEventPayload): Promise<void> {
-  const json = JSON.stringify(payload);
-  await pool.query('SELECT pg_notify($1, $2)', [SYNC_CHANNEL, json]);
+// 各クライアントに配信済みの最新メッセージIDを記録（重複配信防止）
+const deliveredMessageIds = new Set<number>();
+
+function emitMessageOnce(io: Server, roomId: string, message: ChatMessage): void {
+  if (deliveredMessageIds.has(message.id)) {
+    return;
+  }
+  deliveredMessageIds.add(message.id);
+  // メモリ肥大化防止のため古いIDを掃除
+  if (deliveredMessageIds.size > 500) {
+    const oldest = deliveredMessageIds.values().next().value;
+    if (oldest !== undefined) {
+      deliveredMessageIds.delete(oldest);
+    }
+  }
+  io.to(roomId).emit('chat:message', message);
 }
 
-/**
- * PostgreSQL の LISTEN 専用クライアントを起動し、他インスタンスからの通知をローカルの io へ流す
- */
+async function publishSyncEvent(payload: SyncEventPayload): Promise<void> {
+  try {
+    const json = JSON.stringify(payload);
+    await pool.query('SELECT pg_notify($1, $2)', [SYNC_CHANNEL, json]);
+  } catch (err) {
+    console.error('[Socket.IO] pg_notify エラー（継続します）:', err);
+  }
+}
+
 async function startPostgresSyncListener(io: Server): Promise<void> {
   try {
     const listenClient = await pool.connect();
@@ -50,7 +66,7 @@ async function startPostgresSyncListener(io: Server): Promise<void> {
       try {
         const event = JSON.parse(msg.payload) as SyncEventPayload;
         if (event.type === 'message' && event.message) {
-          io.to(event.roomId).emit('chat:message', event.message);
+          emitMessageOnce(io, event.roomId, event.message);
         } else if (event.type === 'room_info') {
           io.to(event.roomId).emit('chat:room_info', {
             roomId: event.roomId,
@@ -66,8 +82,6 @@ async function startPostgresSyncListener(io: Server): Promise<void> {
     listenClient.on('error', (err) => {
       console.error('[Socket.IO] PostgreSQL LISTEN クライアントエラー:', err);
     });
-
-    console.log('[Socket.IO] PostgreSQL 複数インスタンス同期を開始しました');
   } catch (error) {
     console.error('[Socket.IO] PostgreSQL LISTEN 初期化失敗:', error);
   }
@@ -91,9 +105,6 @@ export function registerChatSocket(io: Server): void {
     }
 
     if (!joinResult.joined) {
-      console.log(
-        `[Socket.IO] 満員のため入室拒否: id=${socket.id} (${joinResult.count}/${MAX_ROOM_MEMBERS})`
-      );
       socket.emit('chat:full', {
         message: `現在満員（${MAX_ROOM_MEMBERS}人）のため入室できません。誰かが退出したあと再読み込みしてください。`,
         count: joinResult.count,
@@ -105,10 +116,8 @@ export function registerChatSocket(io: Server): void {
 
     // 2. ルームへ参加
     let isJoined = true;
+    let lastKnownMessageId = 0;
     await socket.join(DEFAULT_ROOM_ID);
-    console.log(
-      `[Socket.IO] 入室完了: id=${socket.id} (${joinResult.count}/${MAX_ROOM_MEMBERS})`
-    );
 
     // 3. 入室した本人に最新人数と最新20件の履歴を即座に送信
     socket.emit('chat:room_info', {
@@ -119,13 +128,17 @@ export function registerChatSocket(io: Server): void {
 
     try {
       const history = await getRecentChatMessages(DEFAULT_ROOM_ID, 20);
+      history.forEach((m) => {
+        deliveredMessageIds.add(m.id);
+        if (m.id > lastKnownMessageId) lastKnownMessageId = m.id;
+      });
       socket.emit('chat:history', history);
     } catch (error) {
       console.error('[Socket.IO] 履歴取得エラー:', error);
       socket.emit('chat:error', { message: '履歴の読み込みに失敗しました。' });
     }
 
-    // 4. 同じインスタンスおよび他インスタンスの参加者へ最新人数を通知
+    // 4. 全参加者へ最新人数を通知
     io.to(DEFAULT_ROOM_ID).emit('chat:room_info', {
       roomId: DEFAULT_ROOM_ID,
       count: joinResult.count,
@@ -138,7 +151,7 @@ export function registerChatSocket(io: Server): void {
       max: MAX_ROOM_MEMBERS,
     });
 
-    // 5. 定期ハートビート（在室維持＆人数同期）
+    // 5. 定期ハートビート（人数同期＆別インスタンス投稿のフォールバック取得）
     const heartbeatTimer = setInterval(async () => {
       if (!isJoined) return;
       try {
@@ -148,12 +161,21 @@ export function registerChatSocket(io: Server): void {
           count,
           max: MAX_ROOM_MEMBERS,
         });
+
+        // 万が一 NOTIFY が届かなかった別インスタンスからの新着投稿を補完配信
+        const latest = await getRecentChatMessages(DEFAULT_ROOM_ID, 5);
+        for (const msg of latest) {
+          if (msg.id > lastKnownMessageId) {
+            lastKnownMessageId = msg.id;
+            emitMessageOnce(io, DEFAULT_ROOM_ID, msg);
+          }
+        }
       } catch (err) {
-        console.error('[Socket.IO] ハートビート更新エラー:', err);
+        console.error('[Socket.IO] ハートビート同期エラー:', err);
       }
     }, HEARTBEAT_INTERVAL_MS);
 
-    // 6. メッセージ送信
+    // 6. メッセージ送信（保存直後に即時配信＋他インスタンスへ通知）
     socket.on('chat:send', async (payload: SendMessagePayload) => {
       try {
         if (!isJoined) {
@@ -186,7 +208,14 @@ export function registerChatSocket(io: Server): void {
         }
 
         const savedMessage = await createChatMessage(DEFAULT_ROOM_ID, rawName, rawContent);
+        if (savedMessage.id > lastKnownMessageId) {
+          lastKnownMessageId = savedMessage.id;
+        }
 
+        // 1) このサーバーに接続中の全員（本人＋別タブ）へ即時配信
+        emitMessageOnce(io, DEFAULT_ROOM_ID, savedMessage);
+
+        // 2) 別インスタンスにも通知
         await publishSyncEvent({
           type: 'message',
           roomId: DEFAULT_ROOM_ID,
