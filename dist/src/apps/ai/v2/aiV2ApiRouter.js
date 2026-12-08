@@ -1,0 +1,11 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const aiV2Controller_1 = require("./aiV2Controller");
+const aiV2ApiRouter = (0, express_1.Router)();
+aiV2ApiRouter.use(aiV2Controller_1.checkAiV2Enabled);
+aiV2ApiRouter.get('/conversations', aiV2Controller_1.getConversations);
+aiV2ApiRouter.post('/conversations', aiV2Controller_1.postConversation);
+aiV2ApiRouter.get('/conversations/:id/turns', aiV2Controller_1.getTurns);
+aiV2ApiRouter.post('/conversations/:id/turns', aiV2Controller_1.postTurn);
+exports.default = aiV2ApiRouter;
