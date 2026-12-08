@@ -59,8 +59,21 @@
 
     let isRejectedFull = false;
 
+    // タブ固有のクライアントIDを生成・保持（リロード時の重複カウント防止）
+    let clientId = sessionStorage.getItem('chat_tab_client_id');
+    if (!clientId) {
+      clientId = 'tab_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      sessionStorage.setItem('chat_tab_client_id', clientId);
+    }
+
     const socket = io({
       transports: ['websocket'],
+      auth: { clientId },
+    });
+
+    // ページを離れる・リロードする直前に明示的に切断を通知
+    window.addEventListener('beforeunload', () => {
+      socket.disconnect();
     });
 
     function setFormDisabled(disabled) {
@@ -126,7 +139,6 @@
       }
     });
 
-    // 満員エラーの受信
     socket.on('chat:full', (data) => {
       isRejectedFull = true;
       memberCountEl.textContent = `${data.count} / ${data.max}`;
@@ -134,36 +146,30 @@
       showError(data.message, true);
     });
 
-    // ルーム在室人数の更新
     socket.on('chat:room_info', (info) => {
       memberCountEl.textContent = `${info.count} / ${info.max}`;
     });
 
-    // 初期表示時の履歴同期（最新20件）
     socket.on('chat:history', (history) => {
       messagesEl.innerHTML = '';
       history.forEach((msg) => appendMessage(msg));
     });
 
-    // 新規メッセージのリアルタイム受信
     socket.on('chat:message', (msg) => {
       clearError();
       appendMessage(msg);
     });
 
-    // サーバーからのバリデーション・処理エラー受信
     socket.on('chat:error', (err) => {
       showError(err.message || 'エラーが発生しました。', false);
     });
 
-    // 再入室ボタン
     retryBtn.addEventListener('click', () => {
       clearError();
       statusEl.textContent = '再接続中...';
       socket.connect();
     });
 
-    // フォーム送信
     chatForm.addEventListener('submit', (e) => {
       e.preventDefault();
       clearError();

@@ -13,7 +13,7 @@ const DEFAULT_ROOM_ID = 'default';
 const MAX_ROOM_MEMBERS = 5;
 const MAX_NAME_LENGTH = 20;
 const MAX_CONTENT_LENGTH = 500;
-const HEARTBEAT_INTERVAL_MS = 3_000; // 3秒ごとに人数＆新着メッセージ同期
+const HEARTBEAT_INTERVAL_MS = 3_000;
 const SYNC_CHANNEL = 'chat_sync_channel';
 
 interface SendMessagePayload {
@@ -29,7 +29,6 @@ interface SyncEventPayload {
   max?: number;
 }
 
-// 各クライアントに配信済みの最新メッセージIDを記録（重複配信防止）
 const deliveredMessageIds = new Set<number>();
 
 function emitMessageOnce(io: Server, roomId: string, message: ChatMessage): void {
@@ -37,7 +36,6 @@ function emitMessageOnce(io: Server, roomId: string, message: ChatMessage): void
     return;
   }
   deliveredMessageIds.add(message.id);
-  // メモリ肥大化防止のため古いIDを掃除
   if (deliveredMessageIds.size > 500) {
     const oldest = deliveredMessageIds.values().next().value;
     if (oldest !== undefined) {
@@ -91,12 +89,18 @@ export function registerChatSocket(io: Server): void {
   void startPostgresSyncListener(io);
 
   io.on('connection', async (socket: Socket) => {
-    console.log(`[Socket.IO] 接続しました: id=${socket.id}`);
+    const rawClientId = socket.handshake.auth?.clientId;
+    const clientId =
+      typeof rawClientId === 'string' && /^[a-zA-Z0-9_-]{8,64}$/.test(rawClientId)
+        ? rawClientId
+        : socket.id;
 
-    // 1. DB 共有定員チェック（5人上限）
+    console.log(`[Socket.IO] 接続しました: id=${socket.id}, clientId=${clientId}`);
+
+    // 1. DB 共有定員チェック（同一タブのリロードは上書き）
     let joinResult: { joined: boolean; count: number };
     try {
-      joinResult = await tryJoinChatRoom(DEFAULT_ROOM_ID, socket.id, MAX_ROOM_MEMBERS);
+      joinResult = await tryJoinChatRoom(DEFAULT_ROOM_ID, socket.id, clientId, MAX_ROOM_MEMBERS);
     } catch (error) {
       console.error('[Socket.IO] 入室定員チェックエラー:', error);
       socket.emit('chat:error', { message: 'サーバーエラーにより入室できませんでした。' });
@@ -151,18 +155,17 @@ export function registerChatSocket(io: Server): void {
       max: MAX_ROOM_MEMBERS,
     });
 
-    // 5. 定期ハートビート（人数同期＆別インスタンス投稿のフォールバック取得）
+    // 5. 定期ハートビート
     const heartbeatTimer = setInterval(async () => {
       if (!isJoined) return;
       try {
-        const count = await heartbeatChatMember(DEFAULT_ROOM_ID, socket.id);
+        const count = await heartbeatChatMember(DEFAULT_ROOM_ID, socket.id, clientId);
         socket.emit('chat:room_info', {
           roomId: DEFAULT_ROOM_ID,
           count,
           max: MAX_ROOM_MEMBERS,
         });
 
-        // 万が一 NOTIFY が届かなかった別インスタンスからの新着投稿を補完配信
         const latest = await getRecentChatMessages(DEFAULT_ROOM_ID, 5);
         for (const msg of latest) {
           if (msg.id > lastKnownMessageId) {
@@ -175,7 +178,7 @@ export function registerChatSocket(io: Server): void {
       }
     }, HEARTBEAT_INTERVAL_MS);
 
-    // 6. メッセージ送信（保存直後に即時配信＋他インスタンスへ通知）
+    // 6. メッセージ送信
     socket.on('chat:send', async (payload: SendMessagePayload) => {
       try {
         if (!isJoined) {
@@ -212,10 +215,8 @@ export function registerChatSocket(io: Server): void {
           lastKnownMessageId = savedMessage.id;
         }
 
-        // 1) このサーバーに接続中の全員（本人＋別タブ）へ即時配信
         emitMessageOnce(io, DEFAULT_ROOM_ID, savedMessage);
 
-        // 2) 別インスタンスにも通知
         await publishSyncEvent({
           type: 'message',
           roomId: DEFAULT_ROOM_ID,
@@ -232,7 +233,7 @@ export function registerChatSocket(io: Server): void {
       isJoined = false;
       clearInterval(heartbeatTimer);
       try {
-        const remainingCount = await leaveChatRoom(DEFAULT_ROOM_ID, socket.id);
+        const remainingCount = await leaveChatRoom(DEFAULT_ROOM_ID, socket.id, clientId);
         console.log(
           `[Socket.IO] 切断しました: id=${socket.id}, reason=${reason} (${remainingCount}/${MAX_ROOM_MEMBERS})`
         );

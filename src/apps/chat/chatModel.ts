@@ -8,6 +8,8 @@ export interface ChatMessage {
   created_at: Date;
 }
 
+const MEMBER_TIMEOUT_SECONDS = 12; // 12秒以上応答がない切断済みセッションを掃除
+
 /**
  * チャットメッセージを1件保存する
  */
@@ -48,25 +50,31 @@ export async function getRecentChatMessages(
 }
 
 /**
- * 複数インスタンス共通の定員チェック＆入室登録（排他ロックで5人上限を保証）
+ * 複数インスタンス共通の定員チェック＆入室登録
+ * 同じ clientId（同一タブのリロード）の古いレコードは先に削除して重複カウントを防ぐ
  */
 export async function tryJoinChatRoom(
   roomId: string,
   socketId: string,
+  clientId: string,
   maxMembers: number = 5
 ): Promise<{ joined: boolean; count: number }> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
 
-    // ルーム単位のアドバイザリロックを取得し、同時入室による定員超過を防ぐ
+    // ルーム単位のアドバイザリロック
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [roomId]);
 
-    // 45秒以上応答がない古いレコード（異常終了など）を掃除
+    // タイムアウトした古いレコード、および同じタブ（clientId）の前回接続レコードを削除
     await client.query(
       `DELETE FROM chat_room_members
-       WHERE room_id = $1 AND last_seen_at < NOW() - INTERVAL '45 seconds'`,
-      [roomId]
+       WHERE room_id = $1
+         AND (
+           last_seen_at < NOW() - ($2 * INTERVAL '1 second')
+           OR socket_id LIKE $3
+         )`,
+      [roomId, MEMBER_TIMEOUT_SECONDS, `${clientId}:%`]
     );
 
     const countRes = await client.query<{ count: string }>(
@@ -80,11 +88,12 @@ export async function tryJoinChatRoom(
       return { joined: false, count: currentCount };
     }
 
+    const memberKey = `${clientId}:${socketId}`;
     await client.query(
       `INSERT INTO chat_room_members (socket_id, room_id, last_seen_at)
        VALUES ($1, $2, NOW())
        ON CONFLICT (socket_id) DO UPDATE SET last_seen_at = NOW()`,
-      [socketId, roomId]
+      [memberKey, roomId]
     );
 
     await client.query('COMMIT');
@@ -102,16 +111,18 @@ export async function tryJoinChatRoom(
  */
 export async function heartbeatChatMember(
   roomId: string,
-  socketId: string
+  socketId: string,
+  clientId: string
 ): Promise<number> {
+  const memberKey = `${clientId}:${socketId}`;
   await pool.query(
     'UPDATE chat_room_members SET last_seen_at = NOW() WHERE socket_id = $1 AND room_id = $2',
-    [socketId, roomId]
+    [memberKey, roomId]
   );
   const countRes = await pool.query<{ count: string }>(
     `SELECT COUNT(*) AS count FROM chat_room_members
-     WHERE room_id = $1 AND last_seen_at >= NOW() - INTERVAL '45 seconds'`,
-    [roomId]
+     WHERE room_id = $1 AND last_seen_at >= NOW() - ($2 * INTERVAL '1 second')`,
+    [roomId, MEMBER_TIMEOUT_SECONDS]
   );
   return Number(countRes.rows[0].count);
 }
@@ -121,16 +132,18 @@ export async function heartbeatChatMember(
  */
 export async function leaveChatRoom(
   roomId: string,
-  socketId: string
+  socketId: string,
+  clientId: string
 ): Promise<number> {
+  const memberKey = `${clientId}:${socketId}`;
   await pool.query(
     'DELETE FROM chat_room_members WHERE socket_id = $1 AND room_id = $2',
-    [socketId, roomId]
+    [memberKey, roomId]
   );
   const countRes = await pool.query<{ count: string }>(
     `SELECT COUNT(*) AS count FROM chat_room_members
-     WHERE room_id = $1 AND last_seen_at >= NOW() - INTERVAL '45 seconds'`,
-    [roomId]
+     WHERE room_id = $1 AND last_seen_at >= NOW() - ($2 * INTERVAL '1 second')`,
+    [roomId, MEMBER_TIMEOUT_SECONDS]
   );
   return Number(countRes.rows[0].count);
 }
