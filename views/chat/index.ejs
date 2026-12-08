@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>チャット接続テスト（工程A）</title>
+</head>
+<body>
+  <h1>チャット画面（工程A 接続確認）</h1>
+  <p>接続状態: <span id="status">未接続</span></p>
+  <p>Socket ID: <span id="socket-id">-</span></p>
+
+  <!-- Socket.IO クライアントスクリプト（サーバーが自動配信します） -->
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const statusEl = document.getElementById('status');
+    const socketIdEl = document.getElementById('socket-id');
+
+    // Vercel等の複数インスタンス環境でも安定するよう WebSocket 限定で接続
+    const socket = io({
+      transports: ['websocket'],
+    });
+
+    socket.on('connect', () => {
+      statusEl.textContent = '接続完了 (WebSocket)';
+      socketIdEl.textContent = socket.id;
+      console.log('Connected:', socket.id);
+    });
+
+    socket.on('connect_error', (err) => {
+      statusEl.textContent = '接続エラー: ' + err.message;
+      console.error('Connection Error:', err);
+    });
+
+    socket.on('disconnect', (reason) => {
+      statusEl.textContent = '切断: ' + reason;
+    });
+  </script>
+</body>
+</html>
