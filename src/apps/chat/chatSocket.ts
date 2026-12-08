@@ -13,7 +13,7 @@ const DEFAULT_ROOM_ID = 'default';
 const MAX_ROOM_MEMBERS = 5;
 const MAX_NAME_LENGTH = 20;
 const MAX_CONTENT_LENGTH = 500;
-const HEARTBEAT_INTERVAL_MS = 15_000; // 15秒ごとに生存更新
+const HEARTBEAT_INTERVAL_MS = 3_000; // 3秒ごとに人数同期＆生存更新
 const SYNC_CHANNEL = 'chat_sync_channel';
 
 interface SendMessagePayload {
@@ -74,7 +74,6 @@ async function startPostgresSyncListener(io: Server): Promise<void> {
 }
 
 export function registerChatSocket(io: Server): void {
-  // サーバー起動時に1度だけ LISTEN を開始
   void startPostgresSyncListener(io);
 
   io.on('connection', async (socket: Socket) => {
@@ -111,7 +110,13 @@ export function registerChatSocket(io: Server): void {
       `[Socket.IO] 入室完了: id=${socket.id} (${joinResult.count}/${MAX_ROOM_MEMBERS})`
     );
 
-    // 3. 入室した本人に最新20件の履歴を同期
+    // 3. 入室した本人に最新人数と最新20件の履歴を即座に送信
+    socket.emit('chat:room_info', {
+      roomId: DEFAULT_ROOM_ID,
+      count: joinResult.count,
+      max: MAX_ROOM_MEMBERS,
+    });
+
     try {
       const history = await getRecentChatMessages(DEFAULT_ROOM_ID, 20);
       socket.emit('chat:history', history);
@@ -120,7 +125,12 @@ export function registerChatSocket(io: Server): void {
       socket.emit('chat:error', { message: '履歴の読み込みに失敗しました。' });
     }
 
-    // 4. 全インスタンスのルーム参加者へ最新人数を通知
+    // 4. 同じインスタンスおよび他インスタンスの参加者へ最新人数を通知
+    io.to(DEFAULT_ROOM_ID).emit('chat:room_info', {
+      roomId: DEFAULT_ROOM_ID,
+      count: joinResult.count,
+      max: MAX_ROOM_MEMBERS,
+    });
     await publishSyncEvent({
       type: 'room_info',
       roomId: DEFAULT_ROOM_ID,
@@ -128,7 +138,7 @@ export function registerChatSocket(io: Server): void {
       max: MAX_ROOM_MEMBERS,
     });
 
-    // 5. 定期ハートビート（在室維持＆他インスタンスとの人数ズレ補正）
+    // 5. 定期ハートビート（在室維持＆人数同期）
     const heartbeatTimer = setInterval(async () => {
       if (!isJoined) return;
       try {
@@ -143,7 +153,7 @@ export function registerChatSocket(io: Server): void {
       }
     }, HEARTBEAT_INTERVAL_MS);
 
-    // 6. メッセージ送信（保存後に NOTIFY で全インスタンスへ配信）
+    // 6. メッセージ送信
     socket.on('chat:send', async (payload: SendMessagePayload) => {
       try {
         if (!isJoined) {
@@ -177,7 +187,6 @@ export function registerChatSocket(io: Server): void {
 
         const savedMessage = await createChatMessage(DEFAULT_ROOM_ID, rawName, rawContent);
 
-        // 全インスタンスへ配信
         await publishSyncEvent({
           type: 'message',
           roomId: DEFAULT_ROOM_ID,
@@ -198,6 +207,11 @@ export function registerChatSocket(io: Server): void {
         console.log(
           `[Socket.IO] 切断しました: id=${socket.id}, reason=${reason} (${remainingCount}/${MAX_ROOM_MEMBERS})`
         );
+        io.to(DEFAULT_ROOM_ID).emit('chat:room_info', {
+          roomId: DEFAULT_ROOM_ID,
+          count: remainingCount,
+          max: MAX_ROOM_MEMBERS,
+        });
         await publishSyncEvent({
           type: 'room_info',
           roomId: DEFAULT_ROOM_ID,
