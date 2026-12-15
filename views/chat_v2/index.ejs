@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>パスワード付きルーム一覧 (Chat V2)</title>
+  <style>
+    body { font-family: sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; line-height: 1.5; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #ccc; padding-bottom: 12px; margin-bottom: 20px; }
+    .card { border: 1px solid #ddd; border-radius: 6px; padding: 16px; margin-bottom: 16px; background: #fafafa; }
+    .form-row { margin-bottom: 12px; }
+    label { display: block; font-weight: bold; margin-bottom: 4px; }
+    input { padding: 6px 8px; width: 100%; max-width: 360px; box-sizing: border-box; }
+    button { padding: 8px 16px; cursor: pointer; }
+    .error-box { color: #b00020; background: #fdecea; border: 1px solid #f5c2c7; padding: 10px; border-radius: 4px; margin-bottom: 12px; display: none; }
+    .success-box { color: #0f5132; background: #d1e7dd; border: 1px solid #badbcc; padding: 10px; border-radius: 4px; margin-bottom: 12px; display: none; }
+    .room-item { border: 1px solid #ccc; border-radius: 6px; padding: 12px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; background: #fff; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: none; align-items: center; justify-content: center; }
+    .modal-panel { background: #fff; padding: 20px; border-radius: 8px; width: 90%; max-width: 400px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>パスワード付きチャットルーム (V2)</h1>
+    <nav>
+      <a href="/chat">全体チャット (V1) へ</a>
+    </nav>
+  </header>
+
+  <section class="card">
+    <h2>新規ルーム作成（開催中 最大5部屋）</h2>
+    <div id="create-error" class="error-box"></div>
+    <div id="create-success" class="success-box"></div>
+    <form id="create-room-form">
+      <div class="form-row">
+        <label for="room-name">ルーム名（1〜30文字）</label>
+        <input type="text" id="room-name" name="name" maxlength="30" placeholder="例：3班・設計相談" required />
+      </div>
+      <div class="form-row">
+        <label for="room-password">パスワード（4〜32文字・空白不可）</label>
+        <input type="password" id="room-password" name="password" minlength="4" maxlength="32" required />
+      </div>
+      <div class="form-row">
+        <label for="room-duration">維持時間（1〜60分の整数）</label>
+        <input type="number" id="room-duration" name="durationMinutes" min="1" max="60" step="1" value="30" required />
+      </div>
+      <button type="submit">ルームを作成する</button>
+    </form>
+  </section>
+
+  <section>
+    <div style="display: flex; justify-content: space-between; align-items: center;">
+      <h2>開催中のルーム一覧 (<span id="room-count">0</span> / 5部屋)</h2>
+      <button type="button" id="refresh-rooms-btn">一覧を更新</button>
+    </div>
+    <div id="list-error" class="error-box"></div>
+    <div id="room-list-container">
+      <p>読み込み中...</p>
+    </div>
+  </section>
+
+  <!-- 入室パスワード入力モーダル -->
+  <div id="join-modal" class="modal-backdrop">
+    <div class="modal-panel">
+      <h3 id="join-modal-title" style="margin-top: 0;">ルームへ入室</h3>
+      <div id="join-error" class="error-box"></div>
+      <form id="join-room-form">
+        <input type="hidden" id="join-room-id" />
+        <div class="form-row">
+          <label for="join-password">ルームパスワード</label>
+          <input type="password" id="join-password" required />
+        </div>
+        <div class="form-row">
+          <label for="join-display-name">表示名（任意・15文字以内）</label>
+          <input type="text" id="join-display-name" maxlength="15" placeholder="未入力時は「座席1」等になります" />
+        </div>
+        <div style="display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px;">
+          <button type="button" id="join-cancel-btn">キャンセル</button>
+          <button type="submit" id="join-submit-btn">入室する</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/js/chat_v2/v2ApiClient.js"></script>
+  <script src="/js/chat_v2/v2LobbyView.js"></script>
+</body>
+</html>

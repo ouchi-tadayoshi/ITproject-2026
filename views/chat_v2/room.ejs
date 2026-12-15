@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>チャットルーム (Chat V2)</title>
+  <style>
+    body { font-family: sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; line-height: 1.5; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #ccc; padding-bottom: 12px; margin-bottom: 16px; }
+    .status-bar { background: #f1f3f5; padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; }
+    .error-box { color: #b00020; background: #fdecea; border: 1px solid #f5c2c7; padding: 10px; border-radius: 4px; margin-bottom: 12px; display: none; }
+    .closed-banner { background: #fff3cd; border: 2px solid #ffc107; color: #664d03; padding: 14px 16px; border-radius: 6px; margin-bottom: 14px; display: none; justify-content: space-between; align-items: center; gap: 12px; }
+    .closed-banner a { background: #0d6efd; color: #fff; text-decoration: none; padding: 8px 14px; border-radius: 4px; font-weight: bold; white-space: nowrap; }
+    .danger-btn { background: #dc3545; color: #fff; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; }
+    .message-box { border: 1px solid #ddd; border-radius: 6px; padding: 16px; height: 360px; overflow-y: auto; background: #fafafa; margin-bottom: 16px; }
+    .msg-item { background: #fff; border: 1px solid #e5e5e5; border-radius: 6px; padding: 8px 12px; margin-bottom: 10px; }
+    .msg-header { font-size: 0.85em; color: #555; margin-bottom: 4px; display: flex; justify-content: space-between; }
+    .msg-body { white-space: pre-wrap; word-break: break-word; }
+    .post-form { display: flex; gap: 8px; }
+    .post-form textarea { flex: 1; padding: 8px; min-height: 54px; resize: vertical; }
+    .post-form button { padding: 8px 20px; cursor: pointer; }
+  </style>
+</head>
+<body data-room-id="<%= roomId %>">
+  <header>
+    <div>
+      <h1 id="room-title" style="margin: 0;">ルーム読み込み中...</h1>
+      <small id="room-meta" style="color: #555;"></small>
+    </div>
+    <button type="button" id="leave-room-btn" class="danger-btn">ルームから退出する</button>
+  </header>
+
+  <div class="status-bar">
+    <span>あなたの表示名: <strong id="my-display-name">-</strong></span>
+    <span id="connection-status">接続中...</span>
+  </div>
+
+  <!-- ルーム終了通知バナー -->
+  <div id="room-closed-banner" class="closed-banner">
+    <div>
+      <strong id="room-closed-title">このルームは終了しました。</strong>
+      <div id="room-closed-detail" style="font-size: 0.9em; margin-top: 2px;">新しいメッセージの投稿はできません。</div>
+    </div>
+    <a href="/chat/v2/">一覧画面へ戻る</a>
+  </div>
+
+  <div id="room-error" class="error-box"></div>
+
+  <div id="message-list" class="message-box">
+    <p style="color: #666;">履歴を読み込んでいます...</p>
+  </div>
+
+  <form id="post-message-form" class="post-form">
+    <textarea id="message-input" maxlength="500" placeholder="メッセージを入力（1〜500文字）" required></textarea>
+    <button type="submit" id="send-message-btn">送信</button>
+  </form>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/js/chat_v2/v2ApiClient.js"></script>
+  <script src="/js/chat_v2/v2SocketClient.js"></script>
+  <script src="/js/chat_v2/v2RoomView.js"></script>
+</body>
+</html>

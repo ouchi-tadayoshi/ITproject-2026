@@ -7,7 +7,10 @@ import { pool } from './db';
 import { aiV2PageRouter } from './src/apps/ai/v2/aiV2PageRouter';
 import aiV2ApiRouter from './src/apps/ai/v2/aiV2ApiRouter';
 import chatRouter from './src/apps/chat/chatRouter';
+// 【追加1】インポート部分（chatRouter の下あたりに追加）
+import chatV2Router, { registerChatV2Socket } from './src/apps/chat_v2/chatV2Controller';
 import { registerChatSocket } from './src/apps/chat/chatSocket';
+
 
 const app = express();
 const port: number = Number(process.env.PORT) || 3000;
@@ -22,6 +25,7 @@ const io = new Server(httpServer, {
 
 // チャット用 Socket.IO イベントを登録（工程Aの仮ログから差し替え）
 registerChatSocket(io);
+registerChatV2Socket(io);
 
 app.get('/api/db-check', async (_req, res) => {
   try {
@@ -35,6 +39,8 @@ app.get('/api/db-check', async (_req, res) => {
     res.status(503).json({ status: 'error', database: 'unavailable' });
   }
 });
+
+
 
 // ------------------------------
 // Expressの基本設定
@@ -55,6 +61,10 @@ app.get('/', (_req: Request, res: Response): void => {
 app.use('/ai/v2', aiV2PageRouter);
 app.use('/api/ai/v2', aiV2ApiRouter);
 
+
+// 【追加2】ルーティング部分（必ず app.use('/chat', chatRouter); より前に書く）
+app.use('/chat/v2', chatV2Router);
+app.use('/chat', chatRouter);
 // チャット画面
 app.use('/chat', chatRouter);
 
