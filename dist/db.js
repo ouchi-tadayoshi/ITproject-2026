@@ -8,5 +8,5 @@ if (!process.env.DATABASE_URL) {
 }
 exports.pool = new pg_1.Pool({
     connectionString: process.env.DATABASE_URL,
-    max: 2,
+    max: 10,
 });
